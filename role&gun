@@ -479,7 +479,7 @@ isEnabled = state
 toggleSession = toggleSession + 1
 local currentSession = toggleSession
 if isEnabled then
-toggleButton.Text = "Role ESP: ON [LCtrl]"
+toggleButton.Text = "ESP On"
 toggleButton.BackgroundColor3 = Color3.fromRGB(50, 200, 80)
 SyncESP()
 task.spawn(function()
@@ -489,7 +489,7 @@ SyncESP()
 end
 end)
 else
-toggleButton.Text = "Role ESP: OFF [LCtrl]"
+toggleButton.Text = "ESP Off"
 toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 ClearESP()
 end
