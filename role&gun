@@ -34,6 +34,7 @@ local RAINBOW_ROLES = {
 local ROLE_LIST = {"Murderer", "Sheriff", "Hero", "Innocent", "GunDrop"}
 
 local isEnabled = false
+local toggleSession = 0
 local activeHighlights = {}
 local playerRoleCache = {}
 local trackedGuns = {}
@@ -55,13 +56,13 @@ mainFrame.BackgroundTransparency = 1
 mainFrame.Parent = screenGui
 
 local toggleButton = Instance.new("TextButton")
-toggleButton.Size = UDim2.new(0, 65, 0, 35)
+toggleButton.Size = UDim2.new(0, 60, 0, 42)
 toggleButton.Position = UDim2.new(0, 0, 0, 0)
 toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 toggleButton.Font = Enum.Font.GothamBold
 toggleButton.TextSize = 12
-toggleButton.Text = "ESP OFF"
+toggleButton.Text = "ESP Off"
 toggleButton.AutoButtonColor = false
 toggleButton.Parent = mainFrame
 
@@ -70,8 +71,8 @@ btnCorner.CornerRadius = UDim.new(0, 8)
 btnCorner.Parent = toggleButton
 
 local colorMenuBtn = Instance.new("TextButton")
-colorMenuBtn.Size = UDim2.new(0, 35, 0, 35)
-colorMenuBtn.Position = UDim2.new(0, 65, 0, 0)
+colorMenuBtn.Size = UDim2.new(0, 42, 0, 42)
+colorMenuBtn.Position = UDim2.new(0, 62, 0, 0)
 colorMenuBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
 colorMenuBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 colorMenuBtn.Font = Enum.Font.GothamBold
@@ -85,7 +86,7 @@ menuBtnCorner.CornerRadius = UDim.new(0, 8)
 menuBtnCorner.Parent = colorMenuBtn
 
 local colorPanel = Instance.new("Frame")
-colorPanel.Size = UDim2.new(0, 247, 0, 272)
+colorPanel.Size = UDim2.new(0, 250, 0, 272)
 colorPanel.Position = UDim2.new(0, 0, 0, 48)
 colorPanel.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
 colorPanel.Visible = false
@@ -142,8 +143,33 @@ local function GetRole(p)
 	return "Innocent"
 end
 
+local function ClearESP()
+	for target, highlight in pairs(activeHighlights) do
+		if highlight and highlight.Parent then
+			highlight:Destroy()
+		end
+		activeHighlights[target] = nil
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			local stray = plr.Character:FindFirstChild("RoleESP")
+			if stray then stray:Destroy() end
+		end
+	end
+	for gunPart in pairs(trackedGuns) do
+		if gunPart and gunPart.Parent then
+			local strayGun = gunPart:FindFirstChild("GunESP")
+			if strayGun then strayGun:Destroy() end
+		end
+	end
+	table.clear(playerRoleCache)
+end
+
 local function SyncESP()
-	if not isEnabled then return end
+	if not isEnabled then
+		ClearESP()
+		return
+	end
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LP then
@@ -152,6 +178,7 @@ local function SyncESP()
 
 			if char and hum and hum.Health > 0 then
 				local role = GetRole(plr)
+				if not isEnabled then ClearESP() return end
 				playerRoleCache[char] = role
 				local color = ROLE_COLORS[role] or ROLE_COLORS.Innocent
 				local esp = activeHighlights[char]
@@ -291,19 +318,18 @@ rainbowCorner.Parent = rainbowBtn
 
 local rainbowGrad = Instance.new("UIGradient")
 rainbowGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 60, 60)),
-	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 220, 40)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(50, 230, 100)),
-	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(50, 150, 255)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(210, 70, 255))
+ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 60, 60)),
+ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 220, 40)),
+ColorSequenceKeypoint.new(0.50, Color3.fromRGB(50, 230, 100)),
+ColorSequenceKeypoint.new(0.75, Color3.fromRGB(50, 150, 255)),
+ColorSequenceKeypoint.new(1.00, Color3.fromRGB(210, 70, 255))
 })
 rainbowGrad.Enabled = false
 rainbowGrad.Parent = rainbowBtn
-
 local function UpdateRainbowButtonUI()
-	local active = RAINBOW_ROLES[selectedRole]
-	rainbowBtn.Text = active and "🌈 ON" or "🌈 OFF"
-	rainbowGrad.Enabled = active
+local active = RAINBOW_ROLES[selectedRole]
+rainbowBtn.Text = active and "🌈 ON" or "🌈 OFF"
+rainbowGrad.Enabled = active
 rainbowBtn.BackgroundColor3 = active and Color3.new(1, 1, 1) or Color3.fromRGB(35, 35, 44)
 rainbowBtn.TextColor3 = active and Color3.fromRGB(15, 15, 20) or Color3.fromRGB(220, 220, 230)
 end
@@ -313,7 +339,6 @@ SAVED_COLORS[selectedRole] = newColor
 if not RAINBOW_ROLES[selectedRole] then
 ROLE_COLORS[selectedRole] = newColor
 end
--- Rotated 180 degrees (+ math.pi)
 local angle = -(curH * math.pi * 2) + math.pi
 local dist = curS * 0.5
 wheelCursor.Position = UDim2.new(0.5 + math.cos(angle) * dist, 0, 0.5 + math.sin(angle) * dist, 0)
@@ -331,7 +356,9 @@ end
 for roleName, tab in pairs(tabButtons) do
 tab.TextColor3 = ROLE_COLORS[roleName]
 end
+if isEnabled then
 SyncESP()
+end
 end
 local function SelectRoleTab(roleName)
 selectedRole = roleName
@@ -382,7 +409,6 @@ local radius = wheelHolder.AbsoluteSize.X * 0.5
 local dx = pos.X - center.X
 local dy = pos.Y - center.Y
 local dist = math.sqrt(dx * dx + dy * dy)
--- Rotated 180 degrees (+ math.pi)
 local angle = (-math.atan2(dy, dx) + math.pi) % (math.pi * 2)
 curH = angle / (math.pi * 2)
 curS = math.clamp(dist / radius, 0, 1)
@@ -448,26 +474,22 @@ startPos.Y.Offset + delta.Y
 end
 end
 end)
-local function ClearESP()
-for target, highlight in pairs(activeHighlights) do
-if highlight and highlight.Parent then
-highlight:Destroy()
-end
-activeHighlights[target] = nil
-end
-table.clear(playerRoleCache)
-end
 local function SetToggleState(state)
 isEnabled = state
+toggleSession = toggleSession + 1
+local currentSession = toggleSession
 if isEnabled then
-toggleButton.Text = "ESP ON"
+toggleButton.Text = "Role ESP: ON [LCtrl]"
 toggleButton.BackgroundColor3 = Color3.fromRGB(50, 200, 80)
+SyncESP()
 task.spawn(function()
 FetchRoles(true)
+if isEnabled and toggleSession == currentSession then
 SyncESP()
+end
 end)
 else
-toggleButton.Text = "ESP OFF"
+toggleButton.Text = "Role ESP: OFF [LCtrl]"
 toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 ClearESP()
 end
