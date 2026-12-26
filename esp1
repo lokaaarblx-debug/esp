@@ -1,0 +1,582 @@
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local LP = Players.LocalPlayer
+
+local TOGGLE_KEY = Enum.KeyCode.LeftControl
+
+local SAVED_COLORS = {
+	Murderer = Color3.fromRGB(255, 45, 45),
+	Sheriff  = Color3.fromRGB(40, 120, 255),
+	Hero     = Color3.fromRGB(255, 220, 0),
+	Innocent = Color3.fromRGB(45, 220, 80),
+	GunDrop  = Color3.fromRGB(255, 215, 0)
+}
+
+local ROLE_COLORS = {
+	Murderer = SAVED_COLORS.Murderer,
+	Sheriff  = SAVED_COLORS.Sheriff,
+	Hero     = SAVED_COLORS.Hero,
+	Innocent = SAVED_COLORS.Innocent,
+	GunDrop  = SAVED_COLORS.GunDrop
+}
+
+local RAINBOW_ROLES = {
+	Murderer = false,
+	Sheriff  = false,
+	Hero     = false,
+	Innocent = false,
+	GunDrop  = false
+}
+
+local ROLE_LIST = {"Murderer", "Sheriff", "Hero", "Innocent", "GunDrop"}
+
+local isEnabled = false
+local activeHighlights = {}
+local playerRoleCache = {}
+local trackedGuns = {}
+
+local parentGui = pcall(function() return CoreGui.Name end) and CoreGui or LP:WaitForChild("PlayerGui")
+if parentGui:FindFirstChild("RoleESPToggleGui") then
+	parentGui.RoleESPToggleGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "RoleESPToggleGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = parentGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 250, 0, 42)
+mainFrame.Position = UDim2.new(0.5, -125, 0.08, 0)
+mainFrame.BackgroundTransparency = 1
+mainFrame.Parent = screenGui
+
+local toggleButton = Instance.new("TextButton")
+toggleButton.Size = UDim2.new(0, 65, 0, 35)
+toggleButton.Position = UDim2.new(0, 0, 0, 0)
+toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleButton.Font = Enum.Font.GothamBold
+toggleButton.TextSize = 12
+toggleButton.Text = "ESP OFF"
+toggleButton.AutoButtonColor = false
+toggleButton.Parent = mainFrame
+
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(0, 8)
+btnCorner.Parent = toggleButton
+
+local colorMenuBtn = Instance.new("TextButton")
+colorMenuBtn.Size = UDim2.new(0, 35, 0, 35)
+colorMenuBtn.Position = UDim2.new(0, 65, 0, 0)
+colorMenuBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
+colorMenuBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+colorMenuBtn.Font = Enum.Font.GothamBold
+colorMenuBtn.TextSize = 18
+colorMenuBtn.Text = "🎨"
+colorMenuBtn.AutoButtonColor = false
+colorMenuBtn.Parent = mainFrame
+
+local menuBtnCorner = Instance.new("UICorner")
+menuBtnCorner.CornerRadius = UDim.new(0, 8)
+menuBtnCorner.Parent = colorMenuBtn
+
+local colorPanel = Instance.new("Frame")
+colorPanel.Size = UDim2.new(0, 247, 0, 272)
+colorPanel.Position = UDim2.new(0, 0, 0, 48)
+colorPanel.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+colorPanel.Visible = false
+colorPanel.Parent = mainFrame
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 8)
+panelCorner.Parent = colorPanel
+
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = Color3.fromRGB(60, 60, 72)
+panelStroke.Thickness = 1
+panelStroke.Parent = colorPanel
+
+local Roles, LastFetch, RoleRem = {}, 0, nil
+
+local function FetchRoles(force)
+	if not force and tick() - LastFetch < 0.75 then return end
+	LastFetch = tick()
+	if not RoleRem or not RoleRem.Parent then
+		RoleRem = nil
+		for _, n in ipairs({"GetCurrentPlayerData", "GetPlayerData", "PlayerData", "GetRoles", "RoleData"}) do
+			local f = RS:FindFirstChild(n, true)
+			if f and f:IsA("RemoteFunction") then RoleRem = f break end
+		end
+	end
+	if RoleRem then
+		local ok, d = pcall(function() return RoleRem:InvokeServer() end)
+		if ok and type(d) == "table" then Roles = d end
+	end
+end
+
+local function HasItem(p, list)
+	local c, b = p.Character, p:FindFirstChild("Backpack")
+	for _, n in ipairs(list) do
+		if (c and c:FindFirstChild(n)) or (b and b:FindFirstChild(n)) then return true end
+	end
+	return false
+end
+
+local function GetRole(p)
+	if p == LP then return "Self" end
+	FetchRoles(false)
+	local inf = Roles[p.Name]
+	local raw = inf and (inf.Role or inf.role or inf.Team or inf.RoleSelect) or p:GetAttribute("Role") or p:GetAttribute("RoleSelect") or p:GetAttribute("Team")
+	if raw then
+		local r = tostring(raw):lower()
+		if r:find("murd") or r:find("killer") then return "Murderer" end
+		if r:find("sheriff") or r:find("gun") then return "Sheriff" end
+		if r:find("hero") then return "Hero" end
+	end
+	if HasItem(p, {"Knife", "Blade"}) then return "Murderer" end
+	if HasItem(p, {"Gun", "Revolver"}) then return "Sheriff" end
+	return "Innocent"
+end
+
+local function SyncESP()
+	if not isEnabled then return end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP then
+			local char = plr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+			if char and hum and hum.Health > 0 then
+				local role = GetRole(plr)
+				playerRoleCache[char] = role
+				local color = ROLE_COLORS[role] or ROLE_COLORS.Innocent
+				local esp = activeHighlights[char]
+
+				if not esp or not esp.Parent then
+					esp = Instance.new("Highlight")
+					esp.Name = "RoleESP"
+					esp.FillTransparency = 0.5
+					esp.OutlineTransparency = 0
+					esp.Parent = char
+					activeHighlights[char] = esp
+				end
+
+				esp.FillColor = color
+				esp.OutlineColor = color
+			elseif char and activeHighlights[char] then
+				activeHighlights[char]:Destroy()
+				activeHighlights[char] = nil
+				playerRoleCache[char] = nil
+			end
+		end
+	end
+
+	for gunPart in pairs(trackedGuns) do
+		if gunPart and gunPart.Parent then
+			local gEsp = activeHighlights[gunPart]
+			if not gEsp or not gEsp.Parent then
+				gEsp = Instance.new("Highlight")
+				gEsp.Name = "GunESP"
+				gEsp.FillTransparency = 0.3
+				gEsp.OutlineColor = Color3.fromRGB(255, 255, 255)
+				gEsp.Parent = gunPart
+				activeHighlights[gunPart] = gEsp
+			end
+			gEsp.FillColor = ROLE_COLORS.GunDrop
+		end
+	end
+end
+
+local selectedRole = "Murderer"
+local curH, curS, curV = Color3.toHSV(SAVED_COLORS[selectedRole])
+local tabButtons = {}
+
+local tabContainer = Instance.new("Frame")
+tabContainer.Size = UDim2.new(1, -16, 0, 24)
+tabContainer.Position = UDim2.new(0, 8, 0, 8)
+tabContainer.BackgroundTransparency = 1
+tabContainer.Parent = colorPanel
+
+local WHEEL_SIZE = 166
+local wheelHolder = Instance.new("ImageButton")
+wheelHolder.Size = UDim2.new(0, WHEEL_SIZE, 0, WHEEL_SIZE)
+wheelHolder.Position = UDim2.new(0.5, -WHEEL_SIZE / 2, 0, 40)
+wheelHolder.BackgroundTransparency = 1
+wheelHolder.Image = "rbxassetid://6020299385"
+wheelHolder.ImageColor3 = Color3.fromHSV(0, 0, curV)
+wheelHolder.AutoButtonColor = false
+wheelHolder.Parent = colorPanel
+
+local wheelCursor = Instance.new("Frame")
+wheelCursor.Size = UDim2.new(0, 13, 0, 13)
+wheelCursor.AnchorPoint = Vector2.new(0.5, 0.5)
+wheelCursor.BackgroundColor3 = SAVED_COLORS[selectedRole]
+wheelCursor.ZIndex = 5
+wheelCursor.Parent = wheelHolder
+
+local cursorCorner = Instance.new("UICorner")
+cursorCorner.CornerRadius = UDim.new(1, 0)
+cursorCorner.Parent = wheelCursor
+
+local cursorStroke = Instance.new("UIStroke")
+cursorStroke.Color = Color3.new(1, 1, 1)
+cursorStroke.Thickness = 2
+cursorStroke.Parent = wheelCursor
+
+local valBar = Instance.new("TextButton")
+valBar.Size = UDim2.new(1, -16, 0, 14)
+valBar.Position = UDim2.new(0, 8, 0, 214)
+valBar.BackgroundColor3 = Color3.new(1, 1, 1)
+valBar.Text = ""
+valBar.AutoButtonColor = false
+valBar.Parent = colorPanel
+
+local valCorner = Instance.new("UICorner")
+valCorner.CornerRadius = UDim.new(0, 5)
+valCorner.Parent = valBar
+
+local valGrad = Instance.new("UIGradient")
+valGrad.Parent = valBar
+
+local valCursor = Instance.new("Frame")
+valCursor.Size = UDim2.new(0, 6, 1, 4)
+valCursor.AnchorPoint = Vector2.new(0.5, 0.5)
+valCursor.Position = UDim2.new(curV, 0, 0.5, 0)
+valCursor.BackgroundColor3 = Color3.new(1, 1, 1)
+valCursor.BorderSizePixel = 0
+valCursor.Parent = valBar
+
+local valCursorCorner = Instance.new("UICorner")
+valCursorCorner.CornerRadius = UDim.new(0, 3)
+valCursorCorner.Parent = valCursor
+
+local previewBox = Instance.new("Frame")
+previewBox.Size = UDim2.new(0, 36, 0, 22)
+previewBox.Position = UDim2.new(0, 8, 0, 238)
+previewBox.BackgroundColor3 = SAVED_COLORS[selectedRole]
+previewBox.Parent = colorPanel
+
+local previewCorner = Instance.new("UICorner")
+previewCorner.CornerRadius = UDim.new(0, 4)
+previewCorner.Parent = previewBox
+
+local rgbLabel = Instance.new("TextLabel")
+rgbLabel.Size = UDim2.new(1, -126, 0, 22)
+rgbLabel.Position = UDim2.new(0, 50, 0, 238)
+rgbLabel.BackgroundTransparency = 1
+rgbLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
+rgbLabel.Font = Enum.Font.GothamMedium
+rgbLabel.TextSize = 11
+rgbLabel.TextXAlignment = Enum.TextXAlignment.Left
+rgbLabel.Parent = colorPanel
+
+local rainbowBtn = Instance.new("TextButton")
+rainbowBtn.Size = UDim2.new(0, 72, 0, 22)
+rainbowBtn.Position = UDim2.new(1, -80, 0, 238)
+rainbowBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 44)
+rainbowBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+rainbowBtn.Font = Enum.Font.GothamBold
+rainbowBtn.TextSize = 11
+rainbowBtn.Text = "🌈 OFF"
+rainbowBtn.AutoButtonColor = false
+rainbowBtn.Parent = colorPanel
+
+local rainbowCorner = Instance.new("UICorner")
+rainbowCorner.CornerRadius = UDim.new(0, 5)
+rainbowCorner.Parent = rainbowBtn
+
+local rainbowGrad = Instance.new("UIGradient")
+rainbowGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 60, 60)),
+	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 220, 40)),
+	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(50, 230, 100)),
+	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(50, 150, 255)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(210, 70, 255))
+})
+rainbowGrad.Enabled = false
+rainbowGrad.Parent = rainbowBtn
+
+local function UpdateRainbowButtonUI()
+	local active = RAINBOW_ROLES[selectedRole]
+	rainbowBtn.Text = active and "🌈 ON" or "🌈 OFF"
+	rainbowGrad.Enabled = active
+rainbowBtn.BackgroundColor3 = active and Color3.new(1, 1, 1) or Color3.fromRGB(35, 35, 44)
+rainbowBtn.TextColor3 = active and Color3.fromRGB(15, 15, 20) or Color3.fromRGB(220, 220, 230)
+end
+local function UpdateColorFromHSV()
+local newColor = Color3.fromHSV(curH, curS, curV)
+SAVED_COLORS[selectedRole] = newColor
+if not RAINBOW_ROLES[selectedRole] then
+ROLE_COLORS[selectedRole] = newColor
+end
+-- Rotated 180 degrees (+ math.pi)
+local angle = -(curH * math.pi * 2) + math.pi
+local dist = curS * 0.5
+wheelCursor.Position = UDim2.new(0.5 + math.cos(angle) * dist, 0, 0.5 + math.sin(angle) * dist, 0)
+wheelCursor.BackgroundColor3 = newColor
+wheelHolder.ImageColor3 = Color3.fromHSV(0, 0, curV)
+valGrad.Color = ColorSequence.new({
+ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
+ColorSequenceKeypoint.new(1, Color3.fromHSV(curH, curS, 1))
+})
+valCursor.Position = UDim2.new(curV, 0, 0.5, 0)
+if not RAINBOW_ROLES[selectedRole] then
+previewBox.BackgroundColor3 = newColor
+rgbLabel.Text = string.format("%s: %d,%d,%d", selectedRole:sub(1, 4), math.round(newColor.R * 255), math.round(newColor.G * 255), math.round(newColor.B * 255))
+end
+for roleName, tab in pairs(tabButtons) do
+tab.TextColor3 = ROLE_COLORS[roleName]
+end
+SyncESP()
+end
+local function SelectRoleTab(roleName)
+selectedRole = roleName
+curH, curS, curV = Color3.toHSV(SAVED_COLORS[roleName])
+for name, tab in pairs(tabButtons) do
+tab.BackgroundColor3 = (name == roleName) and Color3.fromRGB(50, 50, 62) or Color3.fromRGB(30, 30, 38)
+end
+UpdateRainbowButtonUI()
+UpdateColorFromHSV()
+end
+local tabWidth = (234 - (#ROLE_LIST - 1) * 4) / #ROLE_LIST
+for i, roleName in ipairs(ROLE_LIST) do
+local tab = Instance.new("TextButton")
+tab.Size = UDim2.new(0, tabWidth, 1, 0)
+tab.Position = UDim2.new(0, (i - 1) * (tabWidth + 4), 0, 0)
+tab.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+tab.Text = roleName == "GunDrop" and "Gun" or roleName:sub(1, 4)
+tab.TextColor3 = ROLE_COLORS[roleName]
+tab.Font = Enum.Font.GothamBold
+tab.TextSize = 11
+tab.AutoButtonColor = false
+tab.Parent = tabContainer
+local tCorner = Instance.new("UICorner")
+tCorner.CornerRadius = UDim.new(0, 5)
+tCorner.Parent = tab
+tabButtons[roleName] = tab
+tab.MouseButton1Click:Connect(function()
+SelectRoleTab(roleName)
+end)
+end
+rainbowBtn.MouseButton1Click:Connect(function()
+local newState = not RAINBOW_ROLES[selectedRole]
+RAINBOW_ROLES[selectedRole] = newState
+UpdateRainbowButtonUI()
+if not newState then
+ROLE_COLORS[selectedRole] = SAVED_COLORS[selectedRole]
+curH, curS, curV = Color3.toHSV(SAVED_COLORS[selectedRole])
+UpdateColorFromHSV()
+end
+end)
+SelectRoleTab("Murderer")
+local draggingWheel, draggingVal = false, false
+local function UpdateWheelInput(pos)
+RAINBOW_ROLES[selectedRole] = false
+UpdateRainbowButtonUI()
+local center = wheelHolder.AbsolutePosition + (wheelHolder.AbsoluteSize * 0.5)
+local radius = wheelHolder.AbsoluteSize.X * 0.5
+local dx = pos.X - center.X
+local dy = pos.Y - center.Y
+local dist = math.sqrt(dx * dx + dy * dy)
+-- Rotated 180 degrees (+ math.pi)
+local angle = (-math.atan2(dy, dx) + math.pi) % (math.pi * 2)
+curH = angle / (math.pi * 2)
+curS = math.clamp(dist / radius, 0, 1)
+UpdateColorFromHSV()
+end
+local function UpdateValInput(pos)
+local relX = math.clamp((pos.X - valBar.AbsolutePosition.X) / valBar.AbsoluteSize.X, 0, 1)
+curV = relX
+UpdateColorFromHSV()
+end
+wheelHolder.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+draggingWheel = true
+UpdateWheelInput(input.Position)
+end
+end)
+valBar.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+draggingVal = true
+UpdateValInput(input.Position)
+end
+end)
+UserInputService.InputEnded:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+draggingWheel = false
+draggingVal = false
+end
+end)
+colorMenuBtn.MouseButton1Click:Connect(function()
+colorPanel.Visible = not colorPanel.Visible
+end)
+local dragging, dragStart, startPos, wasDragged = false, nil, nil, false
+toggleButton.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+dragging = true
+wasDragged = false
+dragStart = input.Position
+startPos = mainFrame.Position
+input.Changed:Connect(function()
+if input.UserInputState == Enum.UserInputState.End then
+dragging = false
+end
+end)
+end
+end)
+UserInputService.InputChanged:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+if draggingWheel then
+UpdateWheelInput(input.Position)
+elseif draggingVal then
+UpdateValInput(input.Position)
+elseif dragging then
+local delta = input.Position - dragStart
+if delta.Magnitude > 4 then
+wasDragged = true
+end
+mainFrame.Position = UDim2.new(
+startPos.X.Scale,
+startPos.X.Offset + delta.X,
+startPos.Y.Scale,
+startPos.Y.Offset + delta.Y
+)
+end
+end
+end)
+local function ClearESP()
+for target, highlight in pairs(activeHighlights) do
+if highlight and highlight.Parent then
+highlight:Destroy()
+end
+activeHighlights[target] = nil
+end
+table.clear(playerRoleCache)
+end
+local function SetToggleState(state)
+isEnabled = state
+if isEnabled then
+toggleButton.Text = "ESP ON"
+toggleButton.BackgroundColor3 = Color3.fromRGB(50, 200, 80)
+task.spawn(function()
+FetchRoles(true)
+SyncESP()
+end)
+else
+toggleButton.Text = "ESP OFF"
+toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+ClearESP()
+end
+end
+toggleButton.MouseButton1Click:Connect(function()
+if wasDragged then return end
+SetToggleState(not isEnabled)
+end)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+if not gameProcessed and input.KeyCode == TOGGLE_KEY then
+SetToggleState(not isEnabled)
+end
+end)
+local function HookPlayer(plr)
+if plr == LP then return end
+local function OnCharacterAdded(char)
+char.ChildAdded:Connect(function(child)
+if child:IsA("Tool") and isEnabled then
+SyncESP()
+end
+end)
+local hum = char:WaitForChild("Humanoid", 5)
+if hum then
+hum.Died:Connect(function()
+if activeHighlights[char] then
+activeHighlights[char]:Destroy()
+activeHighlights[char] = nil
+playerRoleCache[char] = nil
+end
+end)
+end
+if isEnabled then
+task.defer(SyncESP)
+end
+end
+if plr.Character then
+OnCharacterAdded(plr.Character)
+end
+plr.CharacterAdded:Connect(OnCharacterAdded)
+plr.ChildAdded:Connect(function(child)
+if child.Name == "Backpack" then
+child.ChildAdded:Connect(function()
+if isEnabled then SyncESP() end
+end)
+end
+end)
+if plr:FindFirstChild("Backpack") then
+plr.Backpack.ChildAdded:Connect(function()
+if isEnabled then SyncESP() end
+end)
+end
+end
+for _, plr in ipairs(Players:GetPlayers()) do
+HookPlayer(plr)
+end
+Players.PlayerAdded:Connect(HookPlayer)
+local function RegisterGunDrop(obj)
+if obj.Name == "GunDrop" and obj:IsA("BasePart") then
+trackedGuns[obj] = true
+if isEnabled then SyncESP() end
+obj.AncestryChanged:Connect(function(_, parent)
+if not parent then
+trackedGuns[obj] = nil
+if activeHighlights[obj] then
+activeHighlights[obj]:Destroy()
+activeHighlights[obj] = nil
+end
+end
+end)
+end
+end
+for _, obj in ipairs(workspace:GetDescendants()) do
+RegisterGunDrop(obj)
+end
+workspace.DescendantAdded:Connect(RegisterGunDrop)
+local lastUpdate = 0
+RunService.Heartbeat:Connect(function()
+if not isEnabled then return end
+local anyRainbow = false
+local rainbowColor = Color3.fromHSV((tick() * 0.35) % 1, 1, 1)
+for roleName, active in pairs(RAINBOW_ROLES) do
+if active then
+anyRainbow = true
+ROLE_COLORS[roleName] = rainbowColor
+if tabButtons[roleName] then
+tabButtons[roleName].TextColor3 = rainbowColor
+end
+end
+end
+if anyRainbow then
+if RAINBOW_ROLES[selectedRole] then
+previewBox.BackgroundColor3 = rainbowColor
+rgbLabel.Text = string.format("%s: RAINBOW", selectedRole:sub(1, 4))
+end
+for target, esp in pairs(activeHighlights) do
+if esp and esp.Parent then
+if esp.Name == "GunESP" and RAINBOW_ROLES.GunDrop then
+esp.FillColor = rainbowColor
+else
+local r = playerRoleCache[target]
+if r and RAINBOW_ROLES[r] then
+esp.FillColor = rainbowColor
+esp.OutlineColor = rainbowColor
+end
+end
+end
+end
+end
+if tick() - lastUpdate < 0.25 then return end
+lastUpdate = tick()
+SyncESP()
+end)
