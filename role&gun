@@ -10,9 +10,9 @@ local TOGGLE_KEY = Enum.KeyCode.LeftControl
 local SAVED_COLORS = {
 	Murderer = Color3.fromRGB(255, 45, 45),
 	Sheriff  = Color3.fromRGB(40, 120, 255),
-	Hero     = Color3.fromRGB(255, 220, 0),
+	Hero     = Color3.fromRGB(255, 215, 0),
 	Innocent = Color3.fromRGB(45, 220, 80),
-	GunDrop  = Color3.fromRGB(255, 215, 0)
+	GunDrop  = Color3.fromRGB(151, 0, 255)
 }
 
 local ROLE_COLORS = {
@@ -33,9 +33,13 @@ local RAINBOW_ROLES = {
 
 local ROLE_LIST = {"Murderer", "Sheriff", "Hero", "Innocent", "GunDrop"}
 
+local outlineStrength = 1.0 -- 1.0 = solid outline (0 transparency), 0.0 = hidden outline
+local fillStrength = 0.5    -- 0.5 = half-transparent fill
+
 local isEnabled = false
 local toggleSession = 0
 local activeHighlights = {}
+local activeNameTags = {}
 local playerRoleCache = {}
 local trackedGuns = {}
 
@@ -56,12 +60,12 @@ mainFrame.BackgroundTransparency = 1
 mainFrame.Parent = screenGui
 
 local toggleButton = Instance.new("TextButton")
-toggleButton.Size = UDim2.new(0, 60, 0, 42)
+toggleButton.Size = UDim2.new(0, 76, 0, 42)
 toggleButton.Position = UDim2.new(0, 0, 0, 0)
 toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 toggleButton.Font = Enum.Font.GothamBold
-toggleButton.TextSize = 12
+toggleButton.TextSize = 14
 toggleButton.Text = "ESP Off"
 toggleButton.AutoButtonColor = false
 toggleButton.Parent = mainFrame
@@ -72,7 +76,7 @@ btnCorner.Parent = toggleButton
 
 local colorMenuBtn = Instance.new("TextButton")
 colorMenuBtn.Size = UDim2.new(0, 42, 0, 42)
-colorMenuBtn.Position = UDim2.new(0, 62, 0, 0)
+colorMenuBtn.Position = UDim2.new(0, 76, 0, 0)
 colorMenuBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
 colorMenuBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 colorMenuBtn.Font = Enum.Font.GothamBold
@@ -86,7 +90,7 @@ menuBtnCorner.CornerRadius = UDim.new(0, 8)
 menuBtnCorner.Parent = colorMenuBtn
 
 local colorPanel = Instance.new("Frame")
-colorPanel.Size = UDim2.new(0, 250, 0, 272)
+colorPanel.Size = UDim2.new(0, 250, 0, 326)
 colorPanel.Position = UDim2.new(0, 0, 0, 48)
 colorPanel.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
 colorPanel.Visible = false
@@ -150,10 +154,20 @@ local function ClearESP()
 		end
 		activeHighlights[target] = nil
 	end
+	for target, tag in pairs(activeNameTags) do
+		if tag and tag.Parent then
+			tag:Destroy()
+		end
+		activeNameTags[target] = nil
+	end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Character then
 			local stray = plr.Character:FindFirstChild("RoleESP")
 			if stray then stray:Destroy() end
+			local head = plr.Character:FindFirstChild("Head")
+			if head and head:FindFirstChild("RoleNameTag") then
+				head.RoleNameTag:Destroy()
+			end
 		end
 	end
 	for gunPart in pairs(trackedGuns) do
@@ -175,29 +189,69 @@ local function SyncESP()
 		if plr ~= LP then
 			local char = plr.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local head = char and char:FindFirstChild("Head")
 
 			if char and hum and hum.Health > 0 then
 				local role = GetRole(plr)
 				if not isEnabled then ClearESP() return end
 				playerRoleCache[char] = role
 				local color = ROLE_COLORS[role] or ROLE_COLORS.Innocent
-				local esp = activeHighlights[char]
 
+				-- Highlight
+				local esp = activeHighlights[char]
 				if not esp or not esp.Parent then
 					esp = Instance.new("Highlight")
 					esp.Name = "RoleESP"
-					esp.FillTransparency = 0.5
-					esp.OutlineTransparency = 0
 					esp.Parent = char
 					activeHighlights[char] = esp
 				end
-
 				esp.FillColor = color
 				esp.OutlineColor = color
-			elseif char and activeHighlights[char] then
-				activeHighlights[char]:Destroy()
-				activeHighlights[char] = nil
-				playerRoleCache[char] = nil
+				esp.OutlineTransparency = 1 - outlineStrength
+				esp.FillTransparency = 1 - fillStrength
+
+				-- Username Billboard Above Head
+				if head then
+					local tag = activeNameTags[char]
+					if not tag or not tag.Parent then
+						tag = Instance.new("BillboardGui")
+						tag.Name = "RoleNameTag"
+						tag.Adornee = head
+						tag.Size = UDim2.new(0, 160, 0, 26)
+						tag.StudsOffset = Vector3.new(0, 2.3, 0)
+						tag.AlwaysOnTop = true
+						tag.Parent = head
+
+						local nameLabel = Instance.new("TextLabel")
+						nameLabel.Name = "Label"
+						nameLabel.Size = UDim2.new(1, 0, 1, 0)
+						nameLabel.BackgroundTransparency = 1
+						nameLabel.Font = Enum.Font.GothamBold
+						nameLabel.TextSize = 13
+						nameLabel.TextStrokeTransparency = 0.25
+						nameLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
+						nameLabel.Parent = tag
+
+						activeNameTags[char] = tag
+					end
+					local lbl = tag:FindFirstChild("Label")
+					if lbl then
+						lbl.Text = plr.Name
+						lbl.TextColor3 = color
+					end
+				end
+			else
+				if char and activeHighlights[char] then
+					activeHighlights[char]:Destroy()
+					activeHighlights[char] = nil
+				end
+				if char and activeNameTags[char] then
+					activeNameTags[char]:Destroy()
+					activeNameTags[char] = nil
+				end
+				if char then
+					playerRoleCache[char] = nil
+				end
 			end
 		end
 	end
@@ -208,12 +262,13 @@ local function SyncESP()
 			if not gEsp or not gEsp.Parent then
 				gEsp = Instance.new("Highlight")
 				gEsp.Name = "GunESP"
-				gEsp.FillTransparency = 0.3
-				gEsp.OutlineColor = Color3.fromRGB(255, 255, 255)
+				gEsp.OutlineColor = Color3.fromRGB(151, 0, 255)
 				gEsp.Parent = gunPart
 				activeHighlights[gunPart] = gEsp
 			end
 			gEsp.FillColor = ROLE_COLORS.GunDrop
+			gEsp.OutlineTransparency = 1 - outlineStrength
+			gEsp.FillTransparency = 1 - math.max(fillStrength, 0.4)
 		end
 	end
 end
@@ -268,7 +323,6 @@ valCorner.Parent = valBar
 
 local valGrad = Instance.new("UIGradient")
 valGrad.Parent = valBar
-
 local valCursor = Instance.new("Frame")
 valCursor.Size = UDim2.new(0, 6, 1, 4)
 valCursor.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -276,34 +330,87 @@ valCursor.Position = UDim2.new(curV, 0, 0.5, 0)
 valCursor.BackgroundColor3 = Color3.new(1, 1, 1)
 valCursor.BorderSizePixel = 0
 valCursor.Parent = valBar
-
 local valCursorCorner = Instance.new("UICorner")
 valCursorCorner.CornerRadius = UDim.new(0, 3)
 valCursorCorner.Parent = valCursor
-
+-- Outline Strength Slider
+local outlineLabel = Instance.new("TextLabel")
+outlineLabel.Size = UDim2.new(0, 74, 0, 16)
+outlineLabel.Position = UDim2.new(0, 8, 0, 236)
+outlineLabel.BackgroundTransparency = 1
+outlineLabel.Text = "Outline: 100%"
+outlineLabel.TextColor3 = Color3.fromRGB(200, 200, 215)
+outlineLabel.Font = Enum.Font.GothamMedium
+outlineLabel.TextSize = 11
+outlineLabel.TextXAlignment = Enum.TextXAlignment.Left
+outlineLabel.Parent = colorPanel
+local outlineBar = Instance.new("TextButton")
+outlineBar.Size = UDim2.new(1, -94, 0, 12)
+outlineBar.Position = UDim2.new(0, 86, 0, 238)
+outlineBar.BackgroundColor3 = Color3.fromRGB(45, 45, 56)
+outlineBar.Text = ""
+outlineBar.AutoButtonColor = false
+outlineBar.Parent = colorPanel
+local outlineBarCorner = Instance.new("UICorner")
+outlineBarCorner.CornerRadius = UDim.new(0, 4)
+outlineBarCorner.Parent = outlineBar
+local outlineFill = Instance.new("Frame")
+outlineFill.Size = UDim2.new(outlineStrength, 0, 1, 0)
+outlineFill.BackgroundColor3 = Color3.fromRGB(110, 170, 255)
+outlineFill.BorderSizePixel = 0
+outlineFill.Parent = outlineBar
+local outlineFillCorner = Instance.new("UICorner")
+outlineFillCorner.CornerRadius = UDim.new(0, 4)
+outlineFillCorner.Parent = outlineFill
+-- Fill Opacity Slider
+local fillLabel = Instance.new("TextLabel")
+fillLabel.Size = UDim2.new(0, 74, 0, 16)
+fillLabel.Position = UDim2.new(0, 8, 0, 260)
+fillLabel.BackgroundTransparency = 1
+fillLabel.Text = "Fill: 50%"
+fillLabel.TextColor3 = Color3.fromRGB(200, 200, 215)
+fillLabel.Font = Enum.Font.GothamMedium
+fillLabel.TextSize = 11
+fillLabel.TextXAlignment = Enum.TextXAlignment.Left
+fillLabel.Parent = colorPanel
+local fillBar = Instance.new("TextButton")
+fillBar.Size = UDim2.new(1, -94, 0, 12)
+fillBar.Position = UDim2.new(0, 86, 0, 262)
+fillBar.BackgroundColor3 = Color3.fromRGB(45, 45, 56)
+fillBar.Text = ""
+fillBar.AutoButtonColor = false
+fillBar.Parent = colorPanel
+local fillBarCorner = Instance.new("UICorner")
+fillBarCorner.CornerRadius = UDim.new(0, 4)
+fillBarCorner.Parent = fillBar
+local fillBarProgress = Instance.new("Frame")
+fillBarProgress.Size = UDim2.new(fillStrength, 0, 1, 0)
+fillBarProgress.BackgroundColor3 = Color3.fromRGB(110, 170, 255)
+fillBarProgress.BorderSizePixel = 0
+fillBarProgress.Parent = fillBar
+local fillProgressCorner = Instance.new("UICorner")
+fillProgressCorner.CornerRadius = UDim.new(0, 4)
+fillProgressCorner.Parent = fillBarProgress
 local previewBox = Instance.new("Frame")
 previewBox.Size = UDim2.new(0, 36, 0, 22)
-previewBox.Position = UDim2.new(0, 8, 0, 238)
+previewBox.Position = UDim2.new(0, 8, 0, 290)
 previewBox.BackgroundColor3 = SAVED_COLORS[selectedRole]
 previewBox.Parent = colorPanel
-
 local previewCorner = Instance.new("UICorner")
 previewCorner.CornerRadius = UDim.new(0, 4)
 previewCorner.Parent = previewBox
-
 local rgbLabel = Instance.new("TextLabel")
 rgbLabel.Size = UDim2.new(1, -126, 0, 22)
-rgbLabel.Position = UDim2.new(0, 50, 0, 238)
+rgbLabel.Position = UDim2.new(0, 50, 0, 290)
 rgbLabel.BackgroundTransparency = 1
 rgbLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
 rgbLabel.Font = Enum.Font.GothamMedium
 rgbLabel.TextSize = 11
 rgbLabel.TextXAlignment = Enum.TextXAlignment.Left
 rgbLabel.Parent = colorPanel
-
 local rainbowBtn = Instance.new("TextButton")
 rainbowBtn.Size = UDim2.new(0, 72, 0, 22)
-rainbowBtn.Position = UDim2.new(1, -80, 0, 238)
+rainbowBtn.Position = UDim2.new(1, -80, 0, 290)
 rainbowBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 44)
 rainbowBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
 rainbowBtn.Font = Enum.Font.GothamBold
@@ -311,11 +418,9 @@ rainbowBtn.TextSize = 11
 rainbowBtn.Text = "🌈 OFF"
 rainbowBtn.AutoButtonColor = false
 rainbowBtn.Parent = colorPanel
-
 local rainbowCorner = Instance.new("UICorner")
 rainbowCorner.CornerRadius = UDim.new(0, 5)
 rainbowCorner.Parent = rainbowBtn
-
 local rainbowGrad = Instance.new("UIGradient")
 rainbowGrad.Color = ColorSequence.new({
 ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 60, 60)),
@@ -400,7 +505,7 @@ UpdateColorFromHSV()
 end
 end)
 SelectRoleTab("Murderer")
-local draggingWheel, draggingVal = false, false
+local draggingWheel, draggingVal, draggingOutline, draggingFill = false, false, false, false
 local function UpdateWheelInput(pos)
 RAINBOW_ROLES[selectedRole] = false
 UpdateRainbowButtonUI()
@@ -415,9 +520,20 @@ curS = math.clamp(dist / radius, 0, 1)
 UpdateColorFromHSV()
 end
 local function UpdateValInput(pos)
-local relX = math.clamp((pos.X - valBar.AbsolutePosition.X) / valBar.AbsoluteSize.X, 0, 1)
-curV = relX
+curV = math.clamp((pos.X - valBar.AbsolutePosition.X) / valBar.AbsoluteSize.X, 0, 1)
 UpdateColorFromHSV()
+end
+local function UpdateOutlineInput(pos)
+outlineStrength = math.clamp((pos.X - outlineBar.AbsolutePosition.X) / outlineBar.AbsoluteSize.X, 0, 1)
+outlineFill.Size = UDim2.new(outlineStrength, 0, 1, 0)
+outlineLabel.Text = string.format("Outline: %d%%", math.round(outlineStrength * 100))
+if isEnabled then SyncESP() end
+end
+local function UpdateFillInput(pos)
+fillStrength = math.clamp((pos.X - fillBar.AbsolutePosition.X) / fillBar.AbsoluteSize.X, 0, 1)
+fillBarProgress.Size = UDim2.new(fillStrength, 0, 1, 0)
+fillLabel.Text = string.format("Fill: %d%%", math.round(fillStrength * 100))
+if isEnabled then SyncESP() end
 end
 wheelHolder.InputBegan:Connect(function(input)
 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -431,10 +547,24 @@ draggingVal = true
 UpdateValInput(input.Position)
 end
 end)
+outlineBar.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+draggingOutline = true
+UpdateOutlineInput(input.Position)
+end
+end)
+fillBar.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+draggingFill = true
+UpdateFillInput(input.Position)
+end
+end)
 UserInputService.InputEnded:Connect(function(input)
 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 draggingWheel = false
 draggingVal = false
+draggingOutline = false
+draggingFill = false
 end
 end)
 colorMenuBtn.MouseButton1Click:Connect(function()
@@ -460,6 +590,10 @@ if draggingWheel then
 UpdateWheelInput(input.Position)
 elseif draggingVal then
 UpdateValInput(input.Position)
+elseif draggingOutline then
+UpdateOutlineInput(input.Position)
+elseif draggingFill then
+UpdateFillInput(input.Position)
 elseif dragging then
 local delta = input.Position - dragStart
 if delta.Magnitude > 4 then
@@ -479,7 +613,7 @@ isEnabled = state
 toggleSession = toggleSession + 1
 local currentSession = toggleSession
 if isEnabled then
-toggleButton.Text = "ESP On"
+toggleButton.Text = "ESP ON"
 toggleButton.BackgroundColor3 = Color3.fromRGB(50, 200, 80)
 SyncESP()
 task.spawn(function()
@@ -489,7 +623,7 @@ SyncESP()
 end
 end)
 else
-toggleButton.Text = "ESP Off"
+toggleButton.Text = "ESP OFF"
 toggleButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 ClearESP()
 end
@@ -517,8 +651,12 @@ hum.Died:Connect(function()
 if activeHighlights[char] then
 activeHighlights[char]:Destroy()
 activeHighlights[char] = nil
-playerRoleCache[char] = nil
 end
+if activeNameTags[char] then
+activeNameTags[char]:Destroy()
+activeNameTags[char] = nil
+end
+playerRoleCache[char] = nil
 end)
 end
 if isEnabled then
@@ -594,6 +732,15 @@ if r and RAINBOW_ROLES[r] then
 esp.FillColor = rainbowColor
 esp.OutlineColor = rainbowColor
 end
+end
+end
+end
+for target, tag in pairs(activeNameTags) do
+if tag and tag.Parent then
+local r = playerRoleCache[target]
+if r and RAINBOW_ROLES[r] then
+local lbl = tag:FindFirstChild("Label")
+if lbl then lbl.TextColor3 = rainbowColor end
 end
 end
 end
